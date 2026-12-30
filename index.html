@@ -1,0 +1,201 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>INMP441 Live Audio</title>
+
+<style>
+body {
+    background: #111827;
+    color: white;
+    font-family: Arial;
+    text-align: center;
+    padding: 40px 15px;
+}
+
+button {
+    padding: 14px 28px;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    margin: 8px;
+    cursor: pointer;
+}
+
+#start {
+    background: #16a34a;
+    color: white;
+}
+
+#stop {
+    background: #dc2626;
+    color: white;
+}
+
+#status {
+    margin-top: 25px;
+    color: #facc15;
+}
+</style>
+</head>
+
+<body>
+
+<h2>INMP441 Live Audio</h2>
+
+<button id="start" onclick="startAudio()">START</button>
+<button id="stop" onclick="stopAudio()">STOP</button>
+
+<p id="status">Disconnected</p>
+
+<script>
+
+let ctx = null;
+let ws = null;
+
+let nextPlayTime = 0;
+let audioQueue = [];
+
+let playing = false;
+
+const ESP_IP = "192.168.1.14";
+
+const SAMPLE_RATE = 16000;
+
+
+// START AUDIO
+async function startAudio() {
+
+    if (playing) return;
+
+    playing = true;
+    audioQueue = [];
+    nextPlayTime = 0;
+
+    ctx = new AudioContext({
+        sampleRate: SAMPLE_RATE
+    });
+
+    await ctx.resume();
+
+    ws = new WebSocket(
+        "ws://" + ESP_IP + ":81/"
+    );
+
+    ws.binaryType = "arraybuffer";
+
+    ws.onopen = () => {
+        document.getElementById("status").innerText =
+            "CONNECTED - Waiting for audio";
+
+        console.log("WebSocket connected");
+    };
+
+    ws.onmessage = (event) => {
+
+        if (!playing) return;
+
+        audioQueue.push(event.data);
+
+        // Limit queued audio latency
+        if (audioQueue.length > 20) {
+            audioQueue.shift();
+        }
+
+        playBufferedAudio();
+    };
+
+    ws.onerror = (error) => {
+        console.error("WebSocket error:", error);
+
+        document.getElementById("status").innerText =
+            "WebSocket Error";
+    };
+
+    ws.onclose = (event) => {
+        document.getElementById("status").innerText =
+            "Disconnected: " + event.code;
+    };
+}
+
+
+// PLAY BUFFERED AUDIO
+function playBufferedAudio() {
+
+    if (!playing || !ctx) return;
+
+    // Wait for initial buffer
+    if (nextPlayTime === 0 && audioQueue.length < 3) {
+        return;
+    }
+
+    while (audioQueue.length > 0) {
+
+        const data = audioQueue.shift();
+
+        const pcm = new Int16Array(data);
+
+        const floatData = new Float32Array(pcm.length);
+
+        for (let i = 0; i < pcm.length; i++) {
+            floatData[i] = pcm[i] / 32768;
+        }
+
+        const audioBuffer = ctx.createBuffer(
+            1,
+            floatData.length,
+            SAMPLE_RATE
+        );
+
+        audioBuffer.getChannelData(0).set(floatData);
+
+        const source = ctx.createBufferSource();
+
+        source.buffer = audioBuffer;
+        source.connect(ctx.destination);
+
+        if (
+            nextPlayTime === 0 ||
+            nextPlayTime < ctx.currentTime + 0.005
+        ) {
+            nextPlayTime = ctx.currentTime + 0.03;
+        }
+
+        source.start(nextPlayTime);
+
+        nextPlayTime += audioBuffer.duration;
+    }
+
+    document.getElementById("status").innerText =
+        "CONNECTED - LIVE AUDIO";
+}
+
+
+// STOP AUDIO
+function stopAudio() {
+
+    playing = false;
+
+    audioQueue = [];
+    nextPlayTime = 0;
+
+    if (ws) {
+        ws.close();
+        ws = null;
+    }
+
+    if (ctx) {
+        ctx.close();
+        ctx = null;
+    }
+
+    document.getElementById("status").innerText =
+        "Stopped";
+}
+
+</script>
+
+</body>
+</html>

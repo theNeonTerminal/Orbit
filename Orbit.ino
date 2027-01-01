@@ -1,5 +1,5 @@
 #include <WiFi.h>
-#include <WebSocketsClient.h>
+#include <WebSocketsServer.h>
 #include <driver/i2s.h>
 
 // WiFi credentials
@@ -7,15 +7,15 @@
 #define WIFI_PASS "WaterFlame@2244"
 
 // INMP441 connections
-#define I2S_BCLK 15
-#define I2S_WS   7
-#define I2S_DOUT 6
+#define I2S_SCK 5
+#define I2S_WS  4
+#define I2S_SD  15
 
 // Audio configuration
 #define SAMPLE_RATE 16000
 #define SAMPLES 320
 
-WebSocketsServer wsServer(80);
+WebSocketsServer ws(81);
 
 int32_t buffer32[SAMPLES];
 int16_t buffer16[SAMPLES];
@@ -40,9 +40,9 @@ void setup() {
   Serial.println(WiFi.localIP());
 
   // WebSocket server
-  wsServer.begin();
+  ws.begin();
 
-  wsServer.onEvent([](
+  ws.onEvent([](
     uint8_t client,
     WStype_t type,
     uint8_t * payload,
@@ -72,10 +72,10 @@ void setup() {
 
   // I2S pin configuration
   i2s_pin_config_t pins = {
-    .bck_io_num = I2S_BCLK,
+    .bck_io_num = I2S_SCK,
     .ws_io_num = I2S_WS,
     .data_out_num = I2S_PIN_NO_CHANGE,
-    .data_in_num = I2S_DOUT
+    .data_in_num = I2S_SD
   };
 
   esp_err_t err = i2s_driver_install(
@@ -105,10 +105,10 @@ void setup() {
 
 void loop() {
   // Handle WebSocket
-  wsServer.loop();
+  ws.loop();
 
   // Don't capture audio without clients
-  if (wsServer.connectedClients() == 0) {
+  if (ws.connectedClients() == 0) {
     return;
   }
 
@@ -134,7 +134,7 @@ void loop() {
   }
 
   // Broadcast PCM audio
-  wsServer.broadcastBIN(
+  ws.broadcastBIN(
     (uint8_t*)buffer16,
     samplesRead * sizeof(int16_t)
   );

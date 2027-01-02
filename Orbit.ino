@@ -2,18 +2,20 @@
 #include <WebSocketsServer.h>
 #include <driver/i2s.h>
 
-// WiFi credentials
 #define WIFI_SSID "Om Nidhi 4G"
 #define WIFI_PASS "WaterFlame@2244"
 
-// INMP441 connections
 #define I2S_SCK 5
 #define I2S_WS  4
 #define I2S_SD  15
 
-// Audio configuration
+#define I2S_LRC 14
+#define I2S_BCLK 12
+#define I2S_DIN 13
+
 #define SAMPLE_RATE 16000
 #define SAMPLES 320
+#define AUDIO_GAIN 16.0f
 
 WebSocketsServer ws(81);
 
@@ -23,7 +25,6 @@ int16_t buffer16[SAMPLES];
 void setup() {
   Serial.begin(115200);
 
-  // WiFi connection
   WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
 
@@ -39,7 +40,6 @@ void setup() {
   Serial.print("ESP32 IP: ");
   Serial.println(WiFi.localIP());
 
-  // WebSocket server
   ws.begin();
 
   ws.onEvent([](
@@ -104,10 +104,8 @@ void setup() {
 }
 
 void loop() {
-  // Handle WebSocket
   ws.loop();
 
-  // Don't capture audio without clients
   if (ws.connectedClients() == 0) {
     return;
   }
@@ -127,15 +125,52 @@ void loop() {
   }
 
   int samplesRead = bytesRead / sizeof(int32_t);
+  static float dcOffset = 0.0f;
 
-  // Convert 32-bit I2S samples to 16-bit PCM
   for (int i = 0; i < samplesRead; i++) {
-    buffer16[i] = (int16_t)(buffer32[i] >> 16);
+    float raw = (float)(buffer32[i] >> 8) / 256.0f;
+    dcOffset = dcOffset * 0.995f + raw * 0.005f;
+    float sample = (raw - dcOffset) * AUDIO_GAIN;
+
+    if (sample > 32767.0f) sample = 32767.0f;
+    else if (sample < -32768.0f) sample = -32768.0f;
+
+    buffer16[i] = (int16_t)sample;
   }
 
-  // Broadcast PCM audio
   ws.broadcastBIN(
     (uint8_t*)buffer16,
     samplesRead * sizeof(int16_t)
   );
 }
+
+
+// #include "AudioTools.h"
+// #include "AudioTools/AudioCodecs/CodecMP3Helix.h"
+// #include "AudioTools/Communication/AudioHttp.h"
+//
+// URLStream url("Om Nidhi 4G", "WaterFlame@2244");
+// I2SStream i2s;
+// MP3DecoderHelix mp3;
+// EncodedAudioStream dec(&i2s, &mp3);
+// StreamCopy copier(dec, url);
+//
+// // #define I2S_LRC 14
+// // #define I2S_BCLK 12
+// // #define I2S_DIN 13
+// void setup() {
+//   Serial.begin(115200);
+//
+//   auto cfg = i2s.defaultConfig(TX_MODE);
+//   cfg.pin_bck = 12;
+//   cfg.pin_ws = 14;
+//   cfg.pin_data = 13;
+//   i2s.begin(cfg);
+//
+//   dec.begin();
+//   url.begin("http://stream.srg-ssr.ch/m/rsj/mp3_128", "audio/mp3");
+// }
+//
+// void loop() {
+//   copier.copy();
+// }
